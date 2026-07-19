@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Video Upscaler</title>
+<style>
+  :root{
+    --bg:#0f1115;
+    --card:#171a21;
+    --line:#2a2f3a;
+    --text:#e8e6df;
+    --muted:#8b93a3;
+    --accent:#4fb0a5;
+    --warn:#c9a15a;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;
+    background:var(--bg);
+    color:var(--text);
+    font-family:'Segoe UI', Arial, sans-serif;
+    padding:18px 16px 40px;
+  }
+  h1{
+    font-size:1.25rem;
+    margin:6px 0 2px;
+  }
+  .sub{
+    color:var(--muted);
+    font-size:0.82rem;
+    margin-bottom:20px;
+    line-height:1.5;
+  }
+  .card{
+    background:var(--card);
+    border:1px solid var(--line);
+    border-radius:12px;
+    padding:16px;
+    margin-bottom:14px;
+  }
+  label{
+    display:block;
+    font-size:0.85rem;
+    margin-bottom:8px;
+    color:var(--muted);
+  }
+  input[type=file]{
+    width:100%;
+    color:var(--text);
+    font-size:0.85rem;
+  }
+  select{
+    width:100%;
+    padding:10px;
+    background:#0f1115;
+    color:var(--text);
+    border:1px solid var(--line);
+    border-radius:8px;
+    font-size:0.9rem;
+  }
+  .quality-note{
+    font-size:0.72rem;
+    color:var(--muted);
+    margin-top:6px;
+  }
+  button{
+    width:100%;
+    padding:13px;
+    background:var(--accent);
+    color:#08211d;
+    border:none;
+    border-radius:8px;
+    font-weight:700;
+    font-size:0.95rem;
+    cursor:pointer;
+    margin-top:6px;
+  }
+  button:disabled{
+    background:#3a4048;
+    color:var(--muted);
+  }
+  .status{
+    margin-top:14px;
+    font-size:0.85rem;
+    padding:10px 12px;
+    border-radius:8px;
+    background:#0f1115;
+    border:1px solid var(--line);
+    color:var(--muted);
+    white-space:pre-line;
+  }
+  .status.ok{ color:var(--accent); border-color:var(--accent); }
+  .status.err{ color:#d97757; border-color:#d97757; }
+  video{
+    width:100%;
+    border-radius:8px;
+    margin-top:12px;
+    display:none;
+    background:#000;
+  }
+  .dl{
+    display:none;
+    margin-top:10px;
+    text-align:center;
+    background:var(--warn);
+    color:#241c0a;
+  }
+  footer{
+    font-size:0.7rem;
+    color:var(--muted);
+    text-align:center;
+    margin-top:20px;
+    line-height:1.5;
+  }
+</style>
+</head>
+<body>
+
+<h1>AI Video Upscaler</h1>
+<p class="sub">ভিডিও দাও, একটা লেভেল বেছে নাও — ফ্রি ক্লাউড AI (Real-ESRGAN) দিয়ে upscale হয়ে ফেরত আসবে। ফ্রি সার্ভিস তাই সময় লাগতে পারে।</p>
+
+<div class="card">
+  <label>ভিডিও বেছে নাও</label>
+  <input type="file" id="videoInput" accept="video/*">
+</div>
+
+<div class="card">
+  <label>Upscale লেভেল</label>
+  <select id="qualitySelect">
+    <option value="2">720p → প্রায় 1080p/1440p (x2, দ্রুততম)</option>
+    <option value="4" selected>1080p → প্রায় 4K (x4, বেশিরভাগের জন্য ভালো)</option>
+    <option value="8">নিচু রেজোলিউশন → 4K+ (x8, সবচেয়ে ধীর)</option>
+  </select>
+  <p class="quality-note">আসল আউটপুট রেজোলিউশন তোমার ইনপুট ভিডিওর উপর নির্ভর করে (ইনপুট রেজোলিউশন × এই মাল্টিপ্লায়ার)।</p>
+</div>
+
+<button id="runBtn">Upscale শুরু করো</button>
+
+<div class="status" id="statusBox">প্রথমে একটা ভিডিও বেছে নাও।</div>
+
+<video id="resultVideo" controls></video>
+<a id="downloadLink" class="dl" style="display:none;padding:13px;border-radius:8px;font-weight:700;text-decoration:none;">ডাউনলোড করো</a>
+
+<footer>
+  Powered by free Hugging Face Space "Nick088/Real-ESRGAN_Pytorch" — কোনো গ্যারান্টি নেই আপটাইম/স্পিডের, এটা একটা কমিউনিটি ফ্রি সার্ভিস।<br>
+  ভিডিও প্রসেস হওয়ার সময় অ্যাপ বন্ধ করো না।
+</footer>
+
+<script type="module">
+import { Client, handle_file } from "https://esm.run/@gradio/client";
+
+const SPACE_ID = "Nick088/Real-ESRGAN_Pytorch";
+// যদি ভবিষ্যতে Space এর ভিডিও ফাংশনের api_name পাল্টায়,
+// Space পেজের নিচে "Use via API" লিংকে গিয়ে ঠিক নামটা বসাও এখানে।
+const API_NAME = "/infer_video";
+
+const videoInput = document.getElementById('videoInput');
+const qualitySelect = document.getElementById('qualitySelect');
+const runBtn = document.getElementById('runBtn');
+const statusBox = document.getElementById('statusBox');
+const resultVideo = document.getElementById('resultVideo');
+const downloadLink = document.getElementById('downloadLink');
+
+function setStatus(msg, kind){
+  statusBox.textContent = msg;
+  statusBox.className = 'status' + (kind ? ' '+kind : '');
+}
+
+videoInput.addEventListener('change', ()=>{
+  if(videoInput.files[0]){
+    setStatus('ভিডিও রেডি: ' + videoInput.files[0].name + '। এখন "Upscale শুরু করো" চাপো।');
+  }
+});
+
+runBtn.addEventListener('click', async ()=>{
+  const file = videoInput.files[0];
+  if(!file){
+    setStatus('আগে একটা ভিডিও বেছে নাও।', 'err');
+    return;
+  }
+  const scale = parseInt(qualitySelect.value, 10);
+
+  runBtn.disabled = true;
+  resultVideo.style.display = 'none';
+  downloadLink.style.display = 'none';
+  setStatus('ফ্রি AI সার্ভারের সাথে সংযোগ হচ্ছে...\nএই সার্ভার অনেক সময় "ঘুম" থেকে জাগতে ৩০-৬০ সেকেন্ড নেয়, ধৈর্য ধরো।');
+
+  try{
+    const app = await Client.connect(SPACE_ID);
+    setStatus('ভিডিও আপলোড ও প্রসেস হচ্ছে... ভিডিও যত বড়, সময় তত বেশি লাগবে (কয়েক মিনিট পর্যন্ত)।');
+
+    const result = await app.predict(API_NAME, [ handle_file(file), scale ]);
+
+    const output = result.data[0];
+    let videoUrl = null;
+    if (typeof output === 'string') {
+      videoUrl = output;
+    } else if (output && output.url) {
+      videoUrl = output.url;
+    } else if (output && output.path) {
+      videoUrl = output.path;
+    }
+
+    if(!videoUrl){
+      throw new Error('আউটপুট ভিডিও লিংক পাওয়া যায়নি।');
+    }
+
+    resultVideo.src = videoUrl;
+    resultVideo.style.display = 'block';
+    downloadLink.href = videoUrl;
+    downloadLink.download = 'upscaled-' + file.name;
+    downloadLink.style.display = 'block';
+    setStatus('হয়ে গেছে ✓ নিচে প্রিভিউ দেখো, ডাউনলোড বাটনে চাপো।', 'ok');
+
+  }catch(err){
+    console.error(err);
+    setStatus('সমস্যা হয়েছে: ' + (err?.message || err) + '\n\nফ্রি সার্ভার busy/sleeping থাকলে আবার চেষ্টা করো। বার বার সমস্যা হলে Space এর "Use via API" পেজ থেকে সঠিক api_name চেক করতে হতে পারে।', 'err');
+  }finally{
+    runBtn.disabled = false;
+  }
+});
+</script>
+</body>
+</html>
